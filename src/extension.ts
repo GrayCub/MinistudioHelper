@@ -209,22 +209,23 @@ interface ValidatedEnvironment {
 export async function activate(
   context: vscode.ExtensionContext,
 ): Promise<void> {
-  // 如果打开了工作区，确保NodeTree补全文件存在
+  // 检查环境：检测到 MiniStudio 之前不做任何写入
+  const environment = await validateEnvironment();
+  if (!environment) {
+    return;
+  }
+
+  // 确保NodeTree补全文件存在（工作区文件，不是配置）
   const workspaceRootPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (workspaceRootPath) {
     ensureWorkspaceNodeTreeDts(workspaceRootPath);
   }
 
-  // 配置LuaLS
+  // 检测到 MiniStudio 后才配置 LuaLS；只写工作区配置
   try {
     await setupLuaLs(context.extensionPath);
   } catch (e) {
     console.warn("[MinistudioHelper] Lua language-server config failed:", e);
-  }
-  // 检查环境
-  const environment = await validateEnvironment();
-  if (!environment) {
-    return;
   }
   // 折叠资源管理器展开的文件夹
   collapseExplorerFolders();
@@ -514,7 +515,17 @@ function sameStringArray(left: string[], right: string[]): boolean {
     && left.every((value, index) => value === right[index]);
 }
 
-// 配置LuaLS
+// 用户是否在全局设置里手动配置过该键。
+// 全局配置只由用户手动维护：插件不写全局，且全局有值时跳过工作区写入，
+// 保证用户手写的全局配置始终生效、不会被复制到工作区配置里。
+function hasGlobalValue(
+  config: vscode.WorkspaceConfiguration,
+  section: string,
+): boolean {
+  return config.inspect(section)?.globalValue !== undefined;
+}
+
+// 配置LuaLS：只写当前工作区的 .vscode/settings.json
 async function setupLuaLs(extensionPath: string) {
   // 获取各种各样的路径
   const addonPath = path.join(extensionPath, "luals-addon");
@@ -525,14 +536,13 @@ async function setupLuaLs(extensionPath: string) {
     : undefined;
   const pluginPath = path.join(addonPath, "plugin.lua");
 
-  // 判断当前是否有打开的工作区
-  const hasWorkspace =
-    vscode.workspace.workspaceFolders &&
-    vscode.workspace.workspaceFolders.length > 0;
-  // 打开工作区就是工作区配置，没打开就是全局配置
-  const targetScope = hasWorkspace
-    ? vscode.ConfigurationTarget.Workspace
-    : vscode.ConfigurationTarget.Global;
+  // 只写工作区配置（<工作区>/.vscode/settings.json）。
+  // 全局配置一律不写，只由用户手动维护；全局手写的配置依然会被 LuaLS 读取生效。
+  const workspaceFolders = vscode.workspace.workspaceFolders;
+  if (!workspaceFolders || workspaceFolders.length === 0) {
+    return;
+  }
+  const targetScope = vscode.ConfigurationTarget.Workspace;
 
   try {
     // 获取lua插件配置对象
@@ -540,18 +550,24 @@ async function setupLuaLs(extensionPath: string) {
     // 获取当前运行插件路径
     const currentPlugin = luaConfig.get<string>("runtime.plugin");
     // 如果当前运行插件跟脚本插件路径不同，则更新路径
-    if (currentPlugin !== pluginPath) {
+    if (
+      !hasGlobalValue(luaConfig, "runtime.plugin") &&
+      currentPlugin !== pluginPath
+    ) {
       await luaConfig.update("runtime.plugin", pluginPath, targetScope);
     }
     // 检查并确保插件自带的扩展目录（addonPath）已经被加入到 Lua 语言服务的第三方库白名单（workspace.userThirdParty）中
     // 如果没有，就自动把它添加进去
     const userThirdParty: string[] =
       luaConfig.get<string[]>("workspace.userThirdParty") || [];
-    if (!userThirdParty.includes(addonPath)) {
+    if (
+      !hasGlobalValue(luaConfig, "workspace.userThirdParty") &&
+      !userThirdParty.includes(addonPath)
+    ) {
       await luaConfig.update(
         "workspace.userThirdParty",
         [...userThirdParty, addonPath],
-        vscode.ConfigurationTarget.Global,
+        targetScope,
       );
     }
     // 检查并更新 Lua 语言服务的项目库路径（workspace.library）
@@ -562,7 +578,10 @@ async function setupLuaLs(extensionPath: string) {
       sdkPath,
       generatedLibraryPath,
     );
-    if (!sameStringArray(desiredLibrary, library)) {
+    if (
+      !hasGlobalValue(luaConfig, "workspace.library") &&
+      !sameStringArray(desiredLibrary, library)
+    ) {
       await luaConfig.update(
         "workspace.library",
         desiredLibrary,
@@ -578,7 +597,10 @@ async function setupLuaLs(extensionPath: string) {
     const miniStudioConfig = vscode.workspace.getConfiguration("ministudiohelper");
 
     const currentPlugin = miniStudioConfig.get<string>("runtime.plugin");
-    if (currentPlugin !== pluginPath) {
+    if (
+      !hasGlobalValue(miniStudioConfig, "runtime.plugin") &&
+      currentPlugin !== pluginPath
+    ) {
       await miniStudioConfig.update(
         "runtime.plugin",
         pluginPath,
@@ -593,7 +615,10 @@ async function setupLuaLs(extensionPath: string) {
       sdkPath,
       generatedLibraryPath,
     );
-    if (!sameStringArray(desiredLibrary, library)) {
+    if (
+      !hasGlobalValue(miniStudioConfig, "workspace.library") &&
+      !sameStringArray(desiredLibrary, library)
+    ) {
       await miniStudioConfig.update(
         "workspace.library",
         desiredLibrary,

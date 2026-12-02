@@ -7,7 +7,8 @@
         ],
         "types": [
             "node",
-            "mocha"
+            "mocha",
+            "vscode"
         ],
         "sourceMap": true,
         "rootDir": "src",
