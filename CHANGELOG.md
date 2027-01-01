@@ -1,9 +1,9 @@
-# Change Log
+# 更新记录
 
-All notable changes to the "ministudiohelper" extension will be documented in this file.
+## 1.2.0
 
-Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
-
-## [Unreleased]
-
-- Initial release
+- 使用 LuaLS 语法树解析节点式 require，并为 script 提供当前文件的节点上下文。
+- 按服务拆分 LuaCATS 声明，支持中文节点、同名路径区分和可配置的全局别名。
+- 增加 MiniStudio 专项诊断，修正克隆返回类型、相机、枚举和远程通信接口声明。
+- 修正地图切换、节点重挂载、插件热重载和写入失败后的同步。
+- 新增索引、诊断、LuaLS 核心与编辑器事件测试。

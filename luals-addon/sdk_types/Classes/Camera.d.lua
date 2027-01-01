@@ -1,6 +1,6 @@
 ---@meta
 
----@class Camera : SandboxNode
+---@class Camera : Transform
 ---@field PickPosition Vector3 摄像机跟随鼠标在游戏内指向的三维坐标
 ---@field LookFocus Vector3 摄像机焦点，镜头所看向的点
 ---@field ZNear number 摄像机的近平面

@@ -1,7 +1,7 @@
 ---@meta
 
 --- ： 继承自
----@class ModuleScript : SandboxNode
+---@class ModuleScript : ScriptNode
 local ModuleScript = {}
 
 return ModuleScript

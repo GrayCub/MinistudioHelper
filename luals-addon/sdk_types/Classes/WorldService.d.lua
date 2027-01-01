@@ -178,4 +178,14 @@ function WorldService:UploadTexture() end
 
 function WorldService:DoGmCmd() end
 
+--- 与 SweepSphereAll 的结果列表不同，此调用返回单次检测结果。
+---@param radius number
+---@param center Vector3
+---@param direction Vector3
+---@param distance number
+---@param isIgnoreTrigger boolean
+---@param filterGroup table
+---@return {isHit: boolean, distance: number}?
+function WorldService:SweepSphere(radius, center, direction, distance, isIgnoreTrigger, filterGroup) end
+
 return WorldService

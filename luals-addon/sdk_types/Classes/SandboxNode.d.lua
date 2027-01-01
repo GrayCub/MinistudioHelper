@@ -56,7 +56,7 @@ function FSandboxNodeGetAttributeChangedNotifyEvent:Connect(callback) end
 ---@field Tag number 节点标签
 ---@field Parent SandboxNode 父节点
 ---@field parent SandboxNode 父节点（仅脚本可调用）
----@field Children SandboxNode 全部子节点。（仅脚本可调用）
+---@field Children SandboxNode[] 全部子节点。（仅脚本可调用）
 ---@field Enabled boolean 节点是否被禁用。被禁用后节点内逻辑，事件，通知等不生效。
 ---@field Attibutes AttributeContainer 获取属性容器。（仅脚本可调用）
 ---@field SyncMode NodeSyncMode 同步模式（仅主机能够设置）
@@ -75,7 +75,7 @@ function FSandboxNodeGetAttributeChangedNotifyEvent:Connect(callback) end
 SandboxNode = {}
 
 --- 创建指定类型的节点并挂载到父节点。
----@overload fun(className: "SandboxNode", parent: SandboxNode): Model
+---@overload fun(className: "SandboxNode", parent: SandboxNode): SandboxNode
 ---@overload fun(className: "Model", parent: SandboxNode): Model
 ---@overload fun(className: "Actor", parent: SandboxNode): Actor
 ---@overload fun(className: "Camera", parent: SandboxNode): Camera
@@ -118,7 +118,6 @@ SandboxNode = {}
 ---@overload fun(className: "Smoke", parent: SandboxNode): Smoke
 ---@overload fun(className: "Exposion", parent: SandboxNode): Exposion
 ---@overload fun(className: "Decal", parent: SandboxNode): Decal
----@overload fun(className: "Sound", parent: SandboxNode): Sound
 ---@overload fun(className: "SoundGroup", parent: SandboxNode): SoundGroup
 ---@param className string 节点类型名，例如 "Model"
 ---@param parent SandboxNode 父节点实例
@@ -126,7 +125,7 @@ SandboxNode = {}
 function SandboxNode.New(className, parent) end
 
 --- 创建指定类型的节点并挂载到父节点。
----@overload fun(className: "SandboxNode", parent: SandboxNode): Model
+---@overload fun(className: "SandboxNode", parent: SandboxNode): SandboxNode
 ---@overload fun(className: "Model", parent: SandboxNode): Model
 ---@overload fun(className: "Actor", parent: SandboxNode): Actor
 ---@overload fun(className: "Camera", parent: SandboxNode): Camera
@@ -169,7 +168,6 @@ function SandboxNode.New(className, parent) end
 ---@overload fun(className: "Smoke", parent: SandboxNode): Smoke
 ---@overload fun(className: "Exposion", parent: SandboxNode): Exposion
 ---@overload fun(className: "Decal", parent: SandboxNode): Decal
----@overload fun(className: "Sound", parent: SandboxNode): Sound
 ---@overload fun(className: "SoundGroup", parent: SandboxNode): SoundGroup
 ---@param className string 节点类型名，例如 "Model"
 ---@param parent SandboxNode 父节点实例
@@ -177,18 +175,21 @@ function SandboxNode.New(className, parent) end
 function SandboxNode.new(className, parent) end
 
 --- 节点克隆，克隆反射属性，自定义属性，以及包含的子对象
----@return SandboxNode
-function SandboxNode:Clone() end
+---@generic T : SandboxNode
+---@param self T
+---@return T
+function SandboxNode.Clone(self) end
 
 --- 通过节点名找到节点对象
 ---@param name string
----@return SandboxNode
+---@return SandboxNode?
 function SandboxNode:FindFirstChild(name) end
 
 --- 等待并返回指定名称的子节点。
 ---@param name string
+---@param timeout? number
 ---@return SandboxNode
-function SandboxNode:WaitForChild(name) end
+function SandboxNode:WaitForChild(name, timeout) end
 
 --- 获取全部子节点列表
 ---@return SandboxNode[]

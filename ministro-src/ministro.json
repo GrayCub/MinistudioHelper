@@ -1,0 +1,39 @@
+{
+	"ClassID": 28001,
+	"ClassType": "PluginNode",
+	"NodeId": "3404486",
+	"attribute": [
+	],
+	"flags": 0,
+	"realNodeName": "ministro",
+	"reflex": [
+		{
+			"Name": "ministro" 
+		},
+		{
+			"Tag": 0 
+		},
+		{
+			"Enabled": true 
+		},
+		{
+			"SyncMode": 0 
+		},
+		{
+			"LocalSyncFlag": 0 
+		},
+		{
+			"ResourceDynamicLoad": false 
+		},
+		{
+			"IgnoreSafeMode": false 
+		},
+		{
+			"ResourceLoadMode": 0 
+		},
+		{
+			"Labels": [
+			] 
+		} 
+	] 
+} 

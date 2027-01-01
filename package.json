@@ -1,7 +1,7 @@
 {
   "name": "ministudiohelper",
   "displayName": "MinistudioHelper",
-  "description": "MiniStudio sync extension, enabling real-time bidirectional synchronization between VS Code and Studio.",
+  "description": "MiniStudio 节点树、LuaLS 补全、跨脚本类型推断与诊断",
   "icon": "images/logo.png",
   "publisher": "GrayCub",
   "author": "GrayCub",
@@ -14,7 +14,7 @@
     "IntelliSense",
     "Ministudio"
   ],
-  "version": "1.1.1",
+  "version": "1.2.0",
   "engines": {
     "vscode": "^1.125.0"
   },
@@ -55,9 +55,22 @@
             "type": "string"
           },
           "default": [
-            "${extensionPath}/luals-addon/adk_types"
+            "${extensionPath}/luals-addon/sdk_types"
           ],
           "description": "MiniStudio类型声明文件路径列表"
+        },
+        "ministudiohelper.nodeAliases": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "项目全局节点别名，例如 { \"Framework.Storage\": \"game.MainStorage\" }"
+        },
+        "ministudiohelper.diagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "检查 require 目标、循环自引用与服务名"
         }
       }
     },
@@ -115,7 +128,7 @@
   },
   "scripts": {
     "package:win64": "vsce package --target win32-x64 --no-dependencies",
-    "vscode:prepublish": "npm run package",
+    "vscode:prepublish": "npm run pack:studio && npm run package",
     "compile": "npm run check-types && npm run lint && node esbuild.js",
     "watch": "npm-run-all -p watch:*",
     "watch:esbuild": "node esbuild.js --watch",
@@ -123,10 +136,12 @@
     "package": "npm run check-types && npm run lint && node esbuild.js --production",
     "compile-tests": "tsc -p . --outDir out",
     "watch-tests": "tsc -p . -w --outDir out",
-    "pretest": "npm run compile-tests && npm run compile && npm run lint",
+    "pretest": "npm run compile-tests && npm run lint",
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
-    "test": "vscode-test"
+    "test": "node --test out/test/extension.test.js",
+    "pack:studio": "node tools/pack-ministro.cjs",
+    "test:luals": "node tools/lsp-test.cjs"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -139,13 +154,15 @@
     "eslint": "^10.5.0",
     "npm-run-all": "^4.1.5",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.61.1"
+    "typescript-eslint": "^8.61.1",
+    "yazl": "^2.5.1"
   },
   "overrides": {
     "diff": "^8.0.4",
     "serialize-javascript": "^7.0.6"
   },
   "dependencies": {
+    "luaparse": "^0.3.1",
     "vsce": "^2.15.0",
     "winreg": "^1.2.5"
   },

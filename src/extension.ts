@@ -19,16 +19,15 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
+import { Project } from "./project";
+import { DomNode, validRoot, scripts } from "./tree";
 import Winreg from "winreg";
 
 const NODE_TREE_VIEW_ID = "ministudiohelper.ministudionodetree";
 const MINISTUDIO_PROCESS_NAME = "miniworldstudio.exe";
 const DOM_DUMP_DEBOUNCE_MS = 50;
 const DOM_DUMP_READ_RETRIES = 3;
-const EMPTY_DOM_NODE: DomNode = { children: [] };
-const SCRIPT_NODE_CLASSES = new Set(["Script", "ModuleScript", "LocalScript"]);
 const NODE_ICON_CACHE = new Map<string, vscode.ThemeIcon | vscode.Uri>();
-const NODE_TREE_EXPORT_CACHE = new Map<string, string>();
 const ROOT_NODE_ORDER = [
   "WorkSpace",
   "Players",
@@ -65,13 +64,6 @@ interface RegistryKey {
 interface RegistryValue {
   name: string;
   value: string;
-}
-
-interface DomNode {
-  id?: string | number;
-  name?: string;
-  className?: string;
-  children?: DomNode[];
 }
 
 interface DomMap {
@@ -215,20 +207,21 @@ export async function activate(
     return;
   }
 
-  // 确保NodeTree补全文件存在（工作区文件，不是配置）
-  const workspaceRootPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  if (workspaceRootPath) {
-    ensureWorkspaceNodeTreeDts(workspaceRootPath);
+  const root = environment.dump.maps?.[environment.activeMapId]?.root;
+  if (!validRoot(root)) {
+    void vscode.window.showErrorMessage("[Ministro] 节点树不完整，已保留上次索引");
+    return;
   }
-
-  // 检测到 MiniStudio 后才配置 LuaLS；只写工作区配置
+  const project = new Project(environment.workspaceRootPath, root);
+  context.subscriptions.push(project);
   try {
-    await setupLuaLs(context.extensionPath);
-  } catch (e) {
-    console.warn("[MinistudioHelper] Lua language-server config failed:", e);
+    await project.start();
+  } catch (error) {
+    void vscode.window.showErrorMessage("[Ministro] 生成节点索引失败 " + String(error));
+    return;
   }
-  // 折叠资源管理器展开的文件夹
-  collapseExplorerFolders();
+  try { await setupLuaLs(context.extensionPath); }
+  catch (error) { console.warn("[MinistudioHelper] 配置失败", error); }
 
   // 注册命令
   context.subscriptions.push(
@@ -248,9 +241,8 @@ export async function activate(
 
   try {
     // 创建节点树提供者
-    const activeMap = environment.dump.maps?.[environment.activeMapId];
     const provider = new MiniStudioNodeTreeProvider(
-      activeMap?.root || EMPTY_DOM_NODE,
+      root,
       context.extensionPath,
       path.join(environment.workspaceRootPath, "data", "scriptFiles", "game"),
     );
@@ -260,22 +252,12 @@ export async function activate(
       showCollapseAll: true,
     });
     treeView.title = environment.projectName;
-    // 把当前地图的节点树结构转换为 Lua 智能提示类型文件
-    try {
-      exportNodeTree(
-        workspaceNodeTreePath(environment.workspaceRootPath),
-        activeMap?.root || EMPTY_DOM_NODE,
-      );
-    } catch {
-      // non-critical
-    }
-
     // 启动文件监视器
     const dumpWatcher = new DomDumpWatcher(
       environment.dumpPath,
       provider,
-      treeView,
-      workspaceNodeTreePath(environment.workspaceRootPath),
+      project,
+      environment.activeMapId,
     );
     dumpWatcher.start();
     // 将数据提供者、文件监视器、树视图放入context.subscriptions
@@ -288,210 +270,6 @@ export async function activate(
   }
 }
 
-// 导出节点树
-function exportNodeTree(dtsPath: string, rootNode: DomNode): boolean {
-  const formattedTree = { game: formatDomNode(rootNode) };
-  const json = JSON.stringify(formattedTree, null, 2);
-  const embeddedTreeJson = JSON.stringify(formattedTree);
-  const previous = NODE_TREE_EXPORT_CACHE.get(dtsPath);
-  if (previous === json) {
-    return false;
-  }
-
-  const dts = generateNodeTreeDts(
-    rootNode,
-    embeddedTreeJson,
-    Date.now().toString(),
-  );
-  writeNodeTreeDts(dtsPath, undefined, dts);
-  NODE_TREE_EXPORT_CACHE.set(dtsPath, json);
-  return true;
-}
-
-function isLuaIdentifier(name: string): boolean {
-  return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name);
-}
-
-function sanitizeClassSegment(name: string): string {
-  return name.replace(/[^a-zA-Z0-9_]/g, "_");
-}
-
-function withRuntimeVirtualNodes(root: DomNode): DomNode {
-  const children = Array.isArray(root.children) ? root.children : [];
-  const byName = new Map<string, DomNode>();
-  for (const child of children) {
-    if (child.name && !byName.has(child.name)) byName.set(child.name, child);
-  }
-
-  const players = byName.get("Players");
-  const playerChildren = players && Array.isArray(players.children)
-    ? players.children : [];
-  if (playerChildren.some((c) => c.name === "LocalPlayer")) return root;
-
-  const starterGui = byName.get("StarterGui");
-  const guiChildren = starterGui && Array.isArray(starterGui.children)
-    ? starterGui.children : [];
-
-  const virtualPlayers: DomNode = {
-    name: "Players",
-    className: "Players",
-    ...(players ?? {}),
-    children: [
-      ...playerChildren,
-      {
-        name: "LocalPlayer",
-        className: "Player",
-        children: [{
-          name: "PlayerGui",
-          className: "PlayerGui",
-          children: guiChildren,
-        }],
-      },
-    ],
-  };
-
-  if (!players) return { ...root, children: [...children, virtualPlayers] };
-  return {
-    ...root,
-    children: children.map((c) => (c === players ? virtualPlayers : c)),
-  };
-}
-
-// 生成LuaLS.d.lua文件，使`game.WorkSpace.MyModel`等获得语法提示
-// 这是整个插件的核心
-function generateNodeTreeDts(
-  rootNode: DomNode,
-  treeJson?: string,
-  treeVersion?: string,
-): string {
-  const classDefs: string[] = [];
-
-  function walk(node: DomNode, path: string[]): string {
-    const children = Array.isArray(node.children)
-      ? node.children.filter((c) => c.name)
-      : [];
-    const baseType = node.className || "SandboxNode";
-
-    const className = `__MS_${path.map(sanitizeClassSegment).join("_")}`;
-    const fields: string[] = [];
-
-    // 添加动态索引签名，允许访问任意未显式声明的子节点或属性（消除黄色警报）
-    fields.push(`---@field [string] any`);
-
-    const childTypes: Array<{ name: string; type: string }> = [];
-
-    for (const child of children) {
-      if (!child.name || !isLuaIdentifier(child.name)) {
-        continue;
-      }
-      const childType = walk(child, [...path, child.name]);
-      fields.push(`---@field ${child.name} ${childType}`);
-      childTypes.push({ name: child.name, type: childType });
-    }
-
-    // LuaLS 只有在「参数类型本身」里看到字符串字面量时，才会在引号内
-    // （GetService("|") / WaitForChild('|')）给出候选。仅靠多个 ---@field
-    // 精准重载，只会在引号前弹 EnumMember，引号内反而一个候选都没有。
-    // 所以兜底签名用「所有子节点名字面量联合 | string」：
-    //   - 字面量联合 -> 引号内有候选
-    //   - |string    -> 传任意节点名不会被判类型不匹配
-    // 精准重载仍然保留，按名字返回 __MS_ 类型的能力不受影响。
-    const literalNames = childTypes.map((child) => JSON.stringify(child.name));
-    const nameUnion = literalNames.length > 0
-      ? `${literalNames.join("|")}|string`
-      : "string";
-
-    // 为具体的子节点生成精准返回类型的重载方法
-    for (const child of childTypes) {
-      const name = JSON.stringify(child.name);
-      fields.push(
-        `---@field FindFirstChild fun(self: ${className}, name: ${name}): ${child.type}`,
-      );
-      fields.push(
-        `---@field WaitForChild fun(self: ${className}, name: ${name}): ${child.type}`,
-      );
-
-      const isServiceNode = path.length === 1;
-      if (isServiceNode) {
-        fields.push(
-          `---@field GetService fun(self: ${className}, name: ${name}): ${child.type}`,
-        );
-      }
-    }
-
-    // 添加通用的兜底方法签名（参数带字面量联合，供引号内补全使用）
-    fields.push(
-      `---@field FindFirstChild fun(self: ${className}, name: ${nameUnion}): SandboxNode`,
-    );
-    fields.push(
-      `---@field WaitForChild fun(self: ${className}, name: ${nameUnion}): SandboxNode`,
-    );
-    fields.push(
-      `---@field GetChildren fun(self: ${className}): SandboxNode[]`,
-    );
-    if (path.length === 1) {
-      fields.push(
-        `---@field GetService fun(self: ${className}, name: ${nameUnion}): SandboxNode`,
-      );
-    }
-
-    classDefs.push(`---@class ${className} : ${baseType}`);
-    classDefs.push(...fields);
-    classDefs.push("");
-
-    return className;
-  }
-
-  const rootType = walk(withRuntimeVirtualNodes(rootNode), ["game"]);
-
-  return [
-    "---@meta",
-    treeVersion ? `-- __MS_NODE_TREE_VERSION__ ${treeVersion}` : "",
-    treeJson ? `-- __MS_NODE_TREE_JSON__ ${treeJson}` : "",
-    "",
-    ...classDefs,
-    `---@type ${rootType}`,
-    "game = {}",
-    "",
-  ].join("\n");
-}
-
-// 同步写入工作区提示文件(节点树文件)
-// content没有的话则自动生成
-function writeNodeTreeDts(
-  dtsPath: string,
-  rootNode?: DomNode,
-  content?: string,
-): void {
-  fs.mkdirSync(path.dirname(dtsPath), { recursive: true });
-  const dtsContent =
-    content ||
-    (rootNode
-      ? generateNodeTreeDts(rootNode)
-      : "---@meta\n---@type GameNode\ngame = {}\n");
-  fs.writeFileSync(dtsPath, dtsContent, "utf8");
-}
-
-// 确保工作区提示文件(节点树文件)存在
-function ensureWorkspaceNodeTreeDts(workspaceRootPath: string): void {
-  const dtsPath = workspaceNodeTreePath(workspaceRootPath);
-  if (fs.existsSync(dtsPath)) {
-    return;
-  }
-  const baseDts = "---@meta\n---@type GameNode\ngame = {}\n";
-  writeNodeTreeDts(dtsPath, undefined, baseDts);
-}
-
-// 获取工作区提示文件(节点树文件)->目录
-function workspaceNodeTreeDirectory(workspaceRootPath: string): string {
-  return path.join(workspaceRootPath, ".ministudio");
-}
-
-// 获取工作区提示文件(节点树文件)->路径
-function workspaceNodeTreePath(workspaceRootPath: string): string {
-  return path.join(workspaceNodeTreeDirectory(workspaceRootPath), "node_tree.d.lua");
-}
-
 function isManagedSdkPath(value: string): boolean {
   const normalized = path.normalize(value).toLowerCase();
   return normalized.endsWith(path.join("luals-addon", "sdk_types").toLowerCase());
@@ -502,17 +280,13 @@ function managedLibraryPaths(
   sdkPath: string,
   generatedLibraryPath: string | undefined,
 ): string[] {
-  const result = current.filter((entry) => !isManagedSdkPath(entry));
+  const result = current.filter((entry) => !isManagedSdkPath(entry)
+    && (!generatedLibraryPath || path.normalize(entry).toLowerCase() !== path.normalize(generatedLibraryPath).toLowerCase()));
   result.push(sdkPath);
   if (generatedLibraryPath && !result.includes(generatedLibraryPath)) {
     result.push(generatedLibraryPath);
   }
   return result;
-}
-
-function sameStringArray(left: string[], right: string[]): boolean {
-  return left.length === right.length
-    && left.every((value, index) => value === right[index]);
 }
 
 // 用户是否在全局设置里手动配置过该键。
@@ -527,106 +301,55 @@ function hasGlobalValue(
 
 // 配置LuaLS：只写当前工作区的 .vscode/settings.json
 async function setupLuaLs(extensionPath: string) {
-  // 获取各种各样的路径
-  const addonPath = path.join(extensionPath, "luals-addon");
-  const sdkPath = path.join(addonPath, "sdk_types");
-  const workspaceRootPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  const generatedLibraryPath = workspaceRootPath
-    ? workspaceNodeTreeDirectory(workspaceRootPath)
-    : undefined;
-  const pluginPath = path.join(addonPath, "plugin.lua");
-
-  // 只写工作区配置（<工作区>/.vscode/settings.json）。
-  // 全局配置一律不写，只由用户手动维护；全局手写的配置依然会被 LuaLS 读取生效。
-  const workspaceFolders = vscode.workspace.workspaceFolders;
-  if (!workspaceFolders || workspaceFolders.length === 0) {
-    return;
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (!folder) { return; }
+  const config = vscode.workspace.getConfiguration("Lua", folder.uri);
+  const addon = path.join(extensionPath, "luals-addon");
+  const plugin = path.join(addon, "plugin.lua");
+  const library = managedLibraryPaths(config.get<string[]>("workspace.library", []),
+    path.join(addon, "sdk_types"), path.join(folder.uri.fsPath, ".ministudio"));
+  const set = async (key: string, value: unknown) => {
+    if (!hasGlobalValue(config, key) && JSON.stringify(config.get(key)) !== JSON.stringify(value)) {
+      await config.update(key, value, vscode.ConfigurationTarget.Workspace);
+    }
+  };
+  const current = config.get<string | string[]>("runtime.plugin");
+  const managed = (file: string) => /[\\/]luals-addon[\\/]plugin\.lua$/i.test(file);
+  if (!current || (Array.isArray(current) && current.length === 0) || (typeof current === "string" && managed(current))) {
+    await set("runtime.plugin", plugin);
+  } else if (Array.isArray(current) && current.some(managed)) {
+    await set("runtime.plugin", current.map(file => managed(file) ? plugin : file));
+  } else {
+    void vscode.window.showWarningMessage("Lua.runtime.plugin 已由其他插件配置，请手动加入 " + plugin);
   }
-  const targetScope = vscode.ConfigurationTarget.Workspace;
-
-  try {
-    // 获取lua插件配置对象
-    const luaConfig = vscode.workspace.getConfiguration("Lua");
-    // 获取当前运行插件路径
-    const currentPlugin = luaConfig.get<string>("runtime.plugin");
-    // 如果当前运行插件跟脚本插件路径不同，则更新路径
-    if (
-      !hasGlobalValue(luaConfig, "runtime.plugin") &&
-      currentPlugin !== pluginPath
-    ) {
-      await luaConfig.update("runtime.plugin", pluginPath, targetScope);
-    }
-    // 检查并确保插件自带的扩展目录（addonPath）已经被加入到 Lua 语言服务的第三方库白名单（workspace.userThirdParty）中
-    // 如果没有，就自动把它添加进去
-    const userThirdParty: string[] =
-      luaConfig.get<string[]>("workspace.userThirdParty") || [];
-    if (
-      !hasGlobalValue(luaConfig, "workspace.userThirdParty") &&
-      !userThirdParty.includes(addonPath)
-    ) {
-      await luaConfig.update(
-        "workspace.userThirdParty",
-        [...userThirdParty, addonPath],
-        targetScope,
-      );
-    }
-    // 检查并更新 Lua 语言服务的项目库路径（workspace.library）
-    // 确保游戏官方的 SDK 类型和动态生成的节点树路径被正确加载到编辑器的索引中
-    const library: string[] = luaConfig.get<string[]>("workspace.library") || [];
-    const desiredLibrary = managedLibraryPaths(
-      library,
-      sdkPath,
-      generatedLibraryPath,
-    );
-    if (
-      !hasGlobalValue(luaConfig, "workspace.library") &&
-      !sameStringArray(desiredLibrary, library)
-    ) {
-      await luaConfig.update(
-        "workspace.library",
-        desiredLibrary,
-        targetScope,
-      );
-    }
-  } catch (e) {
-    console.warn("[MinistudioHelper] sumneko.lua config failed:", e);
+  await set("workspace.library", library);
+  // 迁移旧版写进工作区的镜像路径，保留用户自定义值。
+  const legacy = vscode.workspace.getConfiguration("ministudiohelper", folder.uri);
+  const oldPlugin = legacy.inspect<string>("runtime.plugin")?.workspaceValue;
+  const oldLibrary = legacy.inspect<string[]>("workspace.library")?.workspaceValue;
+  if (oldPlugin && managed(oldPlugin) && oldPlugin !== plugin) {
+    await legacy.update("runtime.plugin", plugin, vscode.ConfigurationTarget.Workspace);
   }
-
-  try {
-    // ministudiohelper插件配置，与上面的LuaLS配置逻辑一致，双重保险
-    const miniStudioConfig = vscode.workspace.getConfiguration("ministudiohelper");
-
-    const currentPlugin = miniStudioConfig.get<string>("runtime.plugin");
-    if (
-      !hasGlobalValue(miniStudioConfig, "runtime.plugin") &&
-      currentPlugin !== pluginPath
-    ) {
-      await miniStudioConfig.update(
-        "runtime.plugin",
-        pluginPath,
-        targetScope,
-      );
+  if (oldLibrary?.some(isManagedSdkPath)) {
+    const next = managedLibraryPaths(oldLibrary, path.join(addon, "sdk_types"), path.join(folder.uri.fsPath, ".ministudio"));
+    if (JSON.stringify(next) !== JSON.stringify(oldLibrary)) {
+      await legacy.update("workspace.library", next, vscode.ConfigurationTarget.Workspace);
     }
-
-    const library: string[] =
-      miniStudioConfig.get<string[]>("workspace.library") || [];
-    const desiredLibrary = managedLibraryPaths(
-      library,
-      sdkPath,
-      generatedLibraryPath,
-    );
-    if (
-      !hasGlobalValue(miniStudioConfig, "workspace.library") &&
-      !sameStringArray(desiredLibrary, library)
-    ) {
-      await miniStudioConfig.update(
-        "workspace.library",
-        desiredLibrary,
-        targetScope,
-      );
+  }
+  const thirdParty = config.get<string[]>("workspace.userThirdParty", []);
+  await set("workspace.userThirdParty", [...thirdParty.filter(p => !/[\\/]graycub\.ministudiohelper-[^\\/]+[\\/]luals-addon$/i.test(p) && p !== addon), addon]);
+  if (fs.existsSync(path.join(folder.uri.fsPath, "data/scriptFiles/game")) &&
+      fs.existsSync(path.join(folder.uri.fsPath, "Nodes/ServiceNodes"))) {
+    const ignore = config.get<string[]>("workspace.ignoreDir", []);
+    await set("workspace.ignoreDir", [...new Set([...ignore, "Nodes/ServiceNodes"])]);
+  }
+  const severity = config.inspect<Record<string, string>>("diagnostics.severity");
+  if (!severity?.globalValue) {
+    const levels = { "param-type-mismatch": "Error", "assign-type-mismatch": "Error",
+      "return-type-mismatch": "Error", ...severity?.workspaceValue };
+    if (JSON.stringify(levels) !== JSON.stringify(severity?.workspaceValue)) {
+      await config.update("diagnostics.severity", levels, vscode.ConfigurationTarget.Workspace);
     }
-  } catch (e) {
-    console.warn("[MinistudioHelper] MiniStudioHelper config failed:", e);
   }
 }
 
@@ -665,10 +388,8 @@ async function validateEnvironment(): Promise<
     "Bin",
     "dom_dump.json",
   );
-  let dump: DomDump;
-  try {
-    dump = JSON.parse(await fs.promises.readFile(dumpPath, "utf8")) as DomDump;
-  } catch {
+  const dump = (await readStableDump(dumpPath))?.dump;
+  if (!dump) {
     void vscode.window.showErrorMessage("[Ministro] 插件未安装或未运行");
     return undefined;
   }
@@ -697,13 +418,14 @@ class DomDumpWatcher implements vscode.Disposable {
   private debounceTimer: NodeJS.Timeout | undefined;
   private reloadInProgress = false;
   private reloadQueued = false;
+  private disposed = false;
   private lastSignature: string | undefined;
 
   public constructor(
     private readonly dumpPath: string,
     private readonly provider: MiniStudioNodeTreeProvider,
-    private readonly treeView: vscode.TreeView<MiniStudioTreeItem>,
-    private readonly nodeTreePath: string,
+    private readonly project: Project,
+    private readonly expectedMapId: string,
   ) {}
 
   public start(): void {
@@ -722,7 +444,9 @@ class DomDumpWatcher implements vscode.Disposable {
           this.scheduleReload();
         },
       );
-      this.directoryWatcher.on("error", () => {
+      this.scheduleReload();
+      this.directoryWatcher.on("error", (error) => {
+        console.warn("[Ministro] 监听中断", error);
         this.directoryWatcher?.close();
         this.directoryWatcher = undefined;
       });
@@ -732,6 +456,7 @@ class DomDumpWatcher implements vscode.Disposable {
   }
 
   public dispose(): void {
+    this.disposed = true;
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = undefined;
@@ -740,6 +465,7 @@ class DomDumpWatcher implements vscode.Disposable {
   }
 
   private scheduleReload(): void {
+    if (this.disposed) { return; }
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
     }
@@ -757,27 +483,19 @@ class DomDumpWatcher implements vscode.Disposable {
 
     this.reloadInProgress = true;
     try {
-      const loaded = await this.readStableDump();
+      const loaded = await readStableDump(this.dumpPath);
       if (!loaded || loaded.signature === this.lastSignature) {
         return;
       }
 
+      if (toId(loaded.dump.activeMapId) !== this.expectedMapId) { return; }
+      const root = loaded.dump.maps?.[this.expectedMapId]?.root;
+      if (!validRoot(root) || this.disposed) { return; }
+      this.project.update(root);
+      this.provider.updateRoot(root);
       this.lastSignature = loaded.signature;
-      const activeMapId = toId(loaded.dump.activeMapId);
-      const activeMap = activeMapId
-        ? loaded.dump.maps?.[activeMapId]
-        : undefined;
-
-      const rootNode = activeMap?.root || EMPTY_DOM_NODE;
-      const nodeTreeChanged = exportNodeTree(this.nodeTreePath, rootNode);
-
-      if (nodeTreeChanged) {
-        this.provider.updateRoot(rootNode);
-      }
-      const project = await getWorkspaceProject();
-      this.treeView.title = project?.projectName?.trim() || "MinistudioNodeList";
-    } catch {
-      // Failed reads are transient while MiniStudio is writing the dump.
+    } catch (error) {
+      console.warn("[Ministro] 节点树更新失败", error);
     } finally {
       this.reloadInProgress = false;
       if (this.reloadQueued) {
@@ -786,47 +504,31 @@ class DomDumpWatcher implements vscode.Disposable {
       }
     }
   }
-
-  private async readStableDump(): Promise<
-    { dump: DomDump; signature: string } | undefined
-  > {
-    for (let attempt = 0; attempt < DOM_DUMP_READ_RETRIES; attempt += 1) {
-      try {
-        const before = await fs.promises.stat(this.dumpPath);
-        const contents = await fs.promises.readFile(this.dumpPath, "utf8");
-        const after = await fs.promises.stat(this.dumpPath);
-        const beforeSignature = fileSignature(before);
-        const afterSignature = fileSignature(after);
-        if (beforeSignature !== afterSignature) {
-          await delay(50);
-          continue;
-        }
-        return {
-          dump: JSON.parse(contents) as DomDump,
-          signature: afterSignature,
-        };
-      } catch {
-        await delay(50);
-      }
-    }
-    return undefined;
-  }
 }
 
-function formatDomNode(node: DomNode): Record<string, any> {
-  const result: Record<string, any> = {};
-  if (node.className) {
-    result["__type"] = node.className;
-  }
-  if (Array.isArray(node.children)) {
-    for (const child of node.children) {
-      if (child.name) {
-        result[child.name] = formatDomNode(child);
+async function readStableDump(dumpPath: string): Promise<
+  { dump: DomDump; signature: string } | undefined
+> {
+  for (let attempt = 0; attempt < DOM_DUMP_READ_RETRIES; attempt += 1) {
+    try {
+      const before = await fs.promises.stat(dumpPath);
+      const contents = await fs.promises.readFile(dumpPath, "utf8");
+      const after = await fs.promises.stat(dumpPath);
+      const beforeSignature = fileSignature(before);
+      const afterSignature = fileSignature(after);
+      if (beforeSignature !== afterSignature) {
+        await delay(50);
+        continue;
       }
+      return {
+        dump: JSON.parse(contents) as DomDump,
+        signature: afterSignature,
+      };
+    } catch {
+      await delay(50);
     }
   }
-
-  return result;
+  return undefined;
 }
 
 function getChildren(node: DomNode): DomNode[] {
@@ -849,7 +551,7 @@ function getVisibleRootNodes(root: DomNode): DomNode[] {
 function isScriptNode(node: DomNode): boolean {
   return (
     typeof node.className === "string" &&
-    SCRIPT_NODE_CLASSES.has(node.className)
+    scripts.has(node.className)
   );
 }
 
@@ -893,14 +595,6 @@ async function openScript(context?: ScriptOpenContext): Promise<void> {
   } catch {
     void vscode.window.showWarningMessage("未找到该节点对应的脚本文件");
   }
-}
-
-// 折叠资源管理器文件夹
-// 失败则跳过
-function collapseExplorerFolders(): void {
-  void vscode.commands
-    .executeCommand("workbench.files.action.collapseExplorerFolders")
-    .then(undefined, () => undefined);
 }
 
 function copyTreeItemValue(
@@ -990,10 +684,10 @@ export async function getMiniWorldPaths(): Promise<MiniWorldPaths | null> {
         };
         for (const item of values) {
           if (item.name === "InstallPath")
-            result.installPath = item.value.trim();
-          if (item.name === "MapPath") result.mapPath = item.value.trim();
+            {result.installPath = item.value.trim();}
+          if (item.name === "MapPath") {result.mapPath = item.value.trim();}
           if (item.name === "ProjectPath")
-            result.projectPath = item.value.trim();
+            {result.projectPath = item.value.trim();}
         }
         resolve(
           result.installPath && result.mapPath && result.projectPath

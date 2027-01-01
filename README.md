@@ -43,35 +43,47 @@
 
 ---
 
-### 1. 节点属性与方法补全 (Properties & Methods)
+### 1.2 快速使用
 
-访问任何对象节点时，系统会自动推导类型并提供强类型补全提示：
-
-```lua
--- 支持节点链查找实例
--- 输入game:和game:GetService("")都会有语法提示
--- 长链持久提示：game:GetService("Players").LocalPlayer也会有语法提示
-local Players = game:GetService("Players")
-local player = Players.LocalPlayer
-
--- 属性补全
-player.Health = 100
-player.MoveSpeed = 16
-
--- 方法补全
-player:Move(Vector3.New(100,1,100))
-```
-### 2. 节点式require加载模块脚本 (ModuleScript)
-
-require(ModuleScript)，系统会自动查找对应的节点实例以及模块脚本所对应的实际文件夹路径：
+同一项目先在 MiniStudio 中加载 Ministro，再打开包含唯一 `.project` 文件的 VS Code 工作区。编辑 `data/scriptFiles/game` 下的脚本。
 
 ```lua
--- 鼠标悬停在require内会提示真实路径
--- 输入UIModules.会触发语法提示
-local HUDController = require(UIModules:WaitForChild("HUDController"))
-
-HUDController:Show()
+local storage = game:GetService("MainStorage")
+local parent = script.Parent
+local config = require(parent:WaitForChild("Config"))
+local other = require(storage["公共模块"].Settings)
 ```
+
+- 在引号内补全 `GetService`、`WaitForChild` 与 `FindFirstChild`。对能确定目标的节点式 `require` 使用 F12 跳转。普通字符串模块仍由 LuaLS 处理。
+- 普通叶节点复用 SDK 类型，父节点为通用类型。脚本和有子节点的实例会生成类似 `Node.MainStorage` 的短类型。同名节点无法唯一定位时会给出提示。
+- 自动发现已保存脚本中的顶层全局赋值，例如 `Framework.Store = game:GetService("MainStorage")`，支持其他文件中的 `local fw = _G.Framework`。也可在工作区设置以下别名。
+
+```json
+{
+  "ministudiohelper.nodeAliases": {
+    "Framework.Store": "game.MainStorage"
+  },
+  "ministudiohelper.diagnostics": true
+}
+```
+
+别名指向节点路径。运行时计算的名称、任意工厂返回值和动态挂载的全局变量仍需使用 `---@type` 或 `---@return` 明确类型。别名修改后若旧文件仍显示旧的推断结果，可重新打开文件或重启 Lua 语言服务。
+
+
+### 本地开发
+
+```powershell
+npm ci
+npm test
+npm run package:win64
+# 将路径指向本机 LuaLS 的 server 目录
+$server = "C:\路径\LuaLS\server"
+node tools/lsp-test.cjs $server --core
+node tools/lsp-test.cjs $server
+& "$server/bin/lua-language-server.exe" tools/ministro-test.lua
+```
+
+`npm run pack:studio` 从 `ministro-src` 重建根目录下的 `ministro.zip`。LuaLS 测试针对 3.19.4，完整服务测试使用标准输入输出，核心测试直接调用解析、类型、补全和诊断模块。升级 LuaLS 后请重新测试其 AST 接口。
 
 ---
 
@@ -126,7 +138,7 @@ HUDController:Show()
 > **⚠️ 注意**：`Ministudio`插件仅支持单个项目独立安装，切换项目需要重新安装。
 
 
-[badge-release]: https://img.shields.io/badge/release-v1.0.0-2bbc8a?style=flat-square&logo=github
+[badge-release]: https://img.shields.io/badge/release-v1.2.0-2bbc8a?style=flat-square&logo=github
 [github-release]: https://github.com/GrayCub/MinistudioHelper/releases/latest
 [ministudio-release]: https://github.com/GrayCub/MinistudioHelper/releases
 [badge-github]: https://img.shields.io/badge/github-lua--language--server-blue?logo=github

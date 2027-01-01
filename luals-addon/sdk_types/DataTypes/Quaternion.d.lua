@@ -1,7 +1,18 @@
 ---@meta
 
 ---@class Quaternion
+---@field x number
+---@field y number
+---@field z number
+---@field w number
 Quaternion = {}
+
+---@param x number
+---@param y number
+---@param z number
+---@param w number
+---@return Quaternion
+function Quaternion.New(x, y, z, w) end
 
 ---@param a Quaternion
 ---@param b Quaternion

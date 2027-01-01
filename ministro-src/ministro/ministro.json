@@ -1,0 +1,48 @@
+{
+	"ClassID": 90,
+	"ClassType": "Script",
+	"NodeId": "3404487",
+	"attribute": [
+	],
+	"flags": 0,
+	"realNodeName": "ministro",
+	"reflex": [
+		{
+			"Name": "ministro" 
+		},
+		{
+			"Tag": 0 
+		},
+		{
+			"Enabled": true 
+		},
+		{
+			"SyncMode": 0 
+		},
+		{
+			"LocalSyncFlag": 0 
+		},
+		{
+			"ResourceDynamicLoad": false 
+		},
+		{
+			"IgnoreSafeMode": false 
+		},
+		{
+			"ResourceLoadMode": 0 
+		},
+		{
+			"Labels": [
+			] 
+		},
+		{
+			"Scriptid": 1 
+		},
+		{
+			"Mode": 1 
+		},
+		{
+			"Luafile": "" 
+		} 
+	] 
+} 

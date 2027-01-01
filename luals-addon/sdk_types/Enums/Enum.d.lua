@@ -86,7 +86,7 @@
 ---@field LUTsTemperatureType LUTsTemperatureType
 ---@field MaterialTemplate MaterialTemplate
 ---@field Mode Mode
----@field Model Model
+---@field Model Enum.Model
 ---@field MODELVIEW_FogType MODELVIEW_FogType
 ---@field ModifierKey ModifierKey
 ---@field MotorType MotorType
@@ -145,14 +145,14 @@
 ---@field SkyBoxType SkyBoxType
 ---@field SkyLightType SkyLightType
 ---@field SkyPlanet SkyPlanet
----@field Sound Sound
+---@field Sound Enum.Sound
 ---@field StandardSkeleton StandardSkeleton
 ---@field StateMachineMessage StateMachineMessage
 ---@field SUBSTAGE_INIT SUBSTAGE_INIT
 ---@field SUBSTAGE_LOADED SUBSTAGE_LOADED
 ---@field SUBSTAGE_READY SUBSTAGE_READY
 ---@field SUBSTAGE_RUN SUBSTAGE_RUN
----@field Surface Surface
+---@field Surface Enum.Surface
 ---@field TextHAlignment TextHAlignment
 ---@field TextOverflowType TextOverflowType
 ---@field TextureBlend TextureBlend

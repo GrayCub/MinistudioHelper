@@ -38,6 +38,9 @@ function FRunServiceSystemSteppedEvent:Connect(callback) end
 ---@field SystemStepped FRunServiceSystemSteppedEvent <Assignable> 步幅事件，每次系统Tick触发SystemStepped事件
 local RunService = {}
 
+---@return number
+function RunService:CurrentMilliSecondTimeStamp() end
+
 --- 当前的环境是否运行在客户端上
 ---@return boolean
 function RunService:IsClient() end
